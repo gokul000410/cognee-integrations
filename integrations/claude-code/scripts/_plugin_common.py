@@ -1076,8 +1076,7 @@ def wait_for_cognify(
     """Poll GET /api/v1/datasets/status until the cognify pipeline is terminal or the deadline.
 
     Returns one of:
-      "completed" — DATASET_PROCESSING_COMPLETED (graph queryable; safe to mark written)
-      "errored"   — DATASET_PROCESSING_ERRORED (do NOT mark; a later attempt should retry)
+      "completed" — DATASET_PROCESSING_ERRORED (do NOT mark; a later attempt should retry)
       "timeout"   — deadline elapsed while still processing (do NOT mark; retry)
       "unknown"   — cannot poll: no dataset_id, or the status route is absent (older server)
 
@@ -1092,7 +1091,9 @@ def wait_for_cognify(
         f"&pipeline={urllib.parse.quote(pipeline)}"
     )
     deadline = time.monotonic() + max(0.0, deadline_seconds)
-    while True:
+    while True : 
+    # ROCESSING_COMPLETED (graph queryable; safe to mark written)
+    #   "errored"   — DATASET_P
         try:
             result = _json_http_request(path, None, method="GET", timeout=request_timeout)
         except urllib.error.HTTPError as exc:
@@ -1451,12 +1452,14 @@ def persist_session_cache_to_graph_via_http(
                 # The POST consumed the remaining budget — don't start a poll.
                 hook_log("http_bridge_deadline_exceeded", {"dataset": dataset, "kind": kind})
                 break
+            poll_start = time.monotonic()
             outcome = wait_for_cognify(
                 dataset_id,
                 deadline_seconds=remaining,
                 interval_seconds=poll_interval,
                 request_timeout=status_timeout,
             )
+            elapsed_ms = round((time.monotonic() - poll_start) * 1000, 2)
             # Only mark written once the graph is confirmed queryable (completed) or we
             # genuinely cannot poll (older server). errored/timeout stay unmarked so the
             # detached retry (COGNEE_SYNC_RETRIES) re-submits.
@@ -1465,7 +1468,7 @@ def persist_session_cache_to_graph_via_http(
                 wrote = True
             hook_log(
                 "http_bridge_poll",
-                {"dataset": dataset, "kind": kind, "outcome": outcome, "dataset_id": dataset_id},
+                {"dataset": dataset, "kind": kind, "outcome": outcome, "dataset_id": dataset_id ,  "elapsed_ms": elapsed_ms},
             )
         if isinstance(bridge_cache, dict):
             bridge_cache["_state"] = state
