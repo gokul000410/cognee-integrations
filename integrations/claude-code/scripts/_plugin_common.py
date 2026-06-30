@@ -1076,7 +1076,8 @@ def wait_for_cognify(
     """Poll GET /api/v1/datasets/status until the cognify pipeline is terminal or the deadline.
 
     Returns one of:
-      "completed" — DATASET_PROCESSING_ERRORED (do NOT mark; a later attempt should retry)
+      "completed" — DATASET_PROCESSING_COMPLETED (graph queryable; safe to mark written)
+      "errored"   — DATASET_PROCESSING_ERRORED (do NOT mark; a later attempt should retry)
       "timeout"   — deadline elapsed while still processing (do NOT mark; retry)
       "unknown"   — cannot poll: no dataset_id, or the status route is absent (older server)
 
@@ -1091,9 +1092,7 @@ def wait_for_cognify(
         f"&pipeline={urllib.parse.quote(pipeline)}"
     )
     deadline = time.monotonic() + max(0.0, deadline_seconds)
-    while True : 
-    # ROCESSING_COMPLETED (graph queryable; safe to mark written)
-    #   "errored"   — DATASET_P
+    while True:
         try:
             result = _json_http_request(path, None, method="GET", timeout=request_timeout)
         except urllib.error.HTTPError as exc:
@@ -1423,15 +1422,18 @@ def persist_session_cache_to_graph_via_http(
             if time.monotonic() - overall_start >= poll_deadline:
                 hook_log("http_bridge_deadline_exceeded", {"dataset": dataset, "kind": kind})
                 break
+            post_start = time.monotonic()
             submitted = _post_remember_document(
                 base_url, api_key, dataset, document, node_set, submit_timeout
             )
+            post_elapsed_ms = round((time.monotonic() - post_start) * 1000, 2)
+
             if not submitted.get("ok"):
                 # Skip this document (digest stays unmarked → retried later) but keep
                 # syncing the others; one bad/transient document must not abort the sync.
                 hook_log(
                     "http_bridge_post_failed",
-                    {"dataset": dataset, "kind": kind, "status": submitted.get("status")},
+                    {"dataset": dataset, "kind": kind, "status": submitted.get("status"), "elapsed_ms": post_elapsed_ms,},
                 )
                 continue
             dataset_id = submitted.get("dataset_id") or ""
@@ -1439,20 +1441,20 @@ def persist_session_cache_to_graph_via_http(
                 if submitted.get("parse_error"):
                     # 2xx but an unparseable body (e.g. a proxy/nginx error page): we
                     # can't trust the write landed, so leave the digest unmarked to retry.
-                    hook_log("http_bridge_parse_error", {"dataset": dataset, "kind": kind})
+                    hook_log("http_bridge_parse_error", {"dataset": dataset, "kind": kind,"elapsed_ms": post_elapsed_ms})
                     continue
                 # Valid response with no handle to poll. Mark written so we don't
                 # resubmit and duplicate the cognify on every future sync.
                 state[state_key] = digest
                 wrote = True
-                hook_log("http_bridge_no_dataset_id", {"dataset": dataset, "kind": kind})
+                hook_log("http_bridge_no_dataset_id", {"dataset": dataset, "kind": kind, "elapsed_ms" : post_elapsed_ms})
                 continue
             remaining = poll_deadline - (time.monotonic() - overall_start)
             if remaining <= 0:
                 # The POST consumed the remaining budget — don't start a poll.
                 hook_log("http_bridge_deadline_exceeded", {"dataset": dataset, "kind": kind})
                 break
-            poll_start = time.monotonic()
+            poll_start = time.monotonic()    
             outcome = wait_for_cognify(
                 dataset_id,
                 deadline_seconds=remaining,
@@ -1468,7 +1470,7 @@ def persist_session_cache_to_graph_via_http(
                 wrote = True
             hook_log(
                 "http_bridge_poll",
-                {"dataset": dataset, "kind": kind, "outcome": outcome, "dataset_id": dataset_id ,  "elapsed_ms": elapsed_ms},
+                {"dataset": dataset, "kind": kind, "outcome": outcome, "dataset_id": dataset_id , "elapsed_ms" : elapsed_ms},
             )
         if isinstance(bridge_cache, dict):
             bridge_cache["_state"] = state

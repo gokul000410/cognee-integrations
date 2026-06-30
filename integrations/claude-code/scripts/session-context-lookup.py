@@ -360,18 +360,22 @@ async def _run(prompt: str) -> dict | None:
             section_lines.append(_format_entry(e))
             section_lines.append("")
 
+
+    elapsed_ms = round((time.monotonic() - start) * 1000, 2)
+
     if total > 0:
         full_context = (
             f"{header}\n\nRelevant context from this session's memory:\n\n"
             + "\n".join(section_lines).strip()
         )
-        end  = time.monotonic() 
-        elapsed_ms = round((end - start) * 1000,2)
+        
+        
+        
         hook_log("context_lookup_hit", {"counts": counts, "saves_last_turn": saves_last_turn , "elapsed_ms" : elapsed_ms})
         notify(f"injected context ({counts}); saves last turn {saves_last_turn}")
     else:
         full_context = f"{header}\n\n(no memory matches for this prompt)"
-        hook_log("context_lookup_empty", {"saves_last_turn": saves_last_turn})
+        hook_log("context_lookup_empty", {"saves_last_turn": saves_last_turn , "elapsed_ms" : elapsed_ms})
         notify(f"no recall matches; saves last turn {saves_last_turn}")
 
     # Audit log: persist full recall details per turn. The hook output stays a
